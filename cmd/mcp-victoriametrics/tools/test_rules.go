@@ -265,7 +265,7 @@ func toolTestRulesHandler(_ context.Context, _ *config.Config, tcr mcp.CallToolR
 	originalStdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	failed := unittest.UnitTest([]string{testFilePath}, false, nil, "", "", "")
+	failed := unittest.UnitTest([]string{testFilePath}, false, nil, "", "", "", true)
 	_ = w.Close()
 	out, _ := io.ReadAll(r)
 	os.Stdout = originalStdout
