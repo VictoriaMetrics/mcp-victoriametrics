@@ -8,7 +8,7 @@ require (
 	github.com/VictoriaMetrics/metricsql v0.87.6
 	github.com/VictoriaMetrics/victoriametrics-cloud-api-go v0.5.0
 	github.com/blevesearch/bleve/v2 v2.6.4
-	github.com/mark3labs/mcp-go v1.6.0
+	github.com/mark3labs/mcp-go v1.7.0
 	github.com/tmc/langchaingo v0.1.15
 	gopkg.in/yaml.v2 v2.4.0
 )

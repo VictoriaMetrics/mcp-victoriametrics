@@ -158,7 +158,7 @@ func main() {
 			server.WithStreamableHTTPLogger(logger.SlogLogger()),
 		}
 		if c.Stateless() {
-			opts = append(opts, server.WithStateLess(true), server.WithDisableStreaming(true))
+			opts = append(opts, server.WithStateLess(true))
 		}
 		if c.DisableLocalhostProtection() {
 			opts = append(opts, server.WithDisableLocalhostProtection(true))
