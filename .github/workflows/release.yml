@@ -5,14 +5,14 @@ on:
     tags:
       - 'v*'
 
-permissions:
-  contents: write
-  packages: write
-  id-token: write
+permissions: {}
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
     steps:
 
       - name: Checkout
@@ -66,39 +66,33 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Fetch tags
-        run: |
-          if [[ "${{ github.ref_type }}" != "tag" ]]; then
-            git fetch --tags
-          else
-            echo "Skipping tag fetch - already on tag ${{ github.ref_name }}"
-          fi
+  publish-mcp-registry:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.21
+      MCP_PUBLISHER_SHA256: ca2e5b24e8fc2718be4bb58ab086b39b7d60c79840c24b2057bc3f36d6ab2a59
+    steps:
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Update server.json version
-        run: |
-          if [[ "${{ github.ref_type }}" == "tag" ]]; then
-            TAG_VERSION=$(echo "${{ github.ref_name }}" | sed 's/^v//')
-          else
-            LATEST_TAG=$(git tag --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+(-.*)?$' | head -n 1)
-            [ -z "$LATEST_TAG" ] && { echo "No release tag found"; exit 1; }
-            TAG_VERSION=$(echo "$LATEST_TAG" | sed 's/^v//')
-            echo "Using latest tag: $LATEST_TAG"
-          fi
-          sed -i "s/\${VERSION}/$TAG_VERSION/g" server.json
-          echo "Version: $TAG_VERSION"
+        run: sed -i "s/\${VERSION}/${GITHUB_REF_NAME#v}/g" server.json
 
       - name: Validate configuration
-        run: |
-          python3 -m json.tool server.json > /dev/null && echo "Configuration valid" || exit 1
-
-      - name: Display final server.json
-        run: |
-          echo "Final server.json contents:"
-          cat server.json
+        run: python3 -m json.tool server.json
 
       - name: Install MCP Publisher
         run: |
-          curl -L "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar xz mcp-publisher
+          curl -fsSL -o mcp-publisher.tar.gz "https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          echo "${MCP_PUBLISHER_SHA256}  mcp-publisher.tar.gz" | sha256sum --check
+          tar xzf mcp-publisher.tar.gz mcp-publisher
 
       - name: Login to MCP Registry
         run: ./mcp-publisher login github-oidc
