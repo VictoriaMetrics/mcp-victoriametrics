@@ -11,6 +11,8 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+
+	"github.com/VictoriaMetrics/metrics"
 )
 
 // captureLogs sets a JSON slog default logger with the given level for the duration of the test
@@ -141,6 +143,50 @@ func TestWithPayload(t *testing.T) {
 	for i := range want {
 		if got[i] != want[i] {
 			t.Fatalf("expected %v, got %v", want, got)
+		}
+	}
+}
+
+func TestMetricsHooksEscapeLabelValues(t *testing.T) {
+	ctx := context.Background()
+	ms := metrics.NewSet()
+	hooks := &server.Hooks{}
+	RegisterMetrics(hooks, ms)
+
+	// a client-controlled value with every character that needs escaping
+	value := "a\"b\\c\nd"
+	escaped := `a\"b\\c\nd`
+
+	initialize := &mcp.InitializeRequest{}
+	initialize.Params.ClientInfo = mcp.Implementation{Name: value, Version: value}
+	callTool := &mcp.CallToolRequest{}
+	callTool.Params.Name = value
+	getPrompt := &mcp.GetPromptRequest{}
+	getPrompt.Params.Name = value
+	readResource := &mcp.ReadResourceRequest{}
+	readResource.Params.URI = value
+
+	hooks.OnAfterInitialize[0](ctx, 1, initialize, &mcp.InitializeResult{})
+	hooks.OnAfterCallTool[0](ctx, 1, callTool, &mcp.CallToolResult{IsError: true})
+	hooks.OnAfterGetPrompt[0](ctx, 1, getPrompt, &mcp.GetPromptResult{})
+	hooks.OnAfterReadResource[0](ctx, 1, readResource, &mcp.ReadResourceResult{})
+	hooks.OnError[0](ctx, 1, mcp.MCPMethod(value), nil, errors.New(value))
+	// the error mcp-go returns for a ping sent with protocol version 2026-07-28
+	hooks.OnError[0](ctx, 1, mcp.MethodPing, nil, errors.New(`request error: "ping" was removed in protocol version 2026-07-28`))
+
+	var buf bytes.Buffer
+	ms.WritePrometheus(&buf)
+	got := buf.String()
+	for _, want := range []string{
+		`mcp_victoriametrics_initialize_total{client_name="` + escaped + `",client_version="` + escaped + `"} 1`,
+		`mcp_victoriametrics_call_tool_total{name="` + escaped + `",is_error="true"} 1`,
+		`mcp_victoriametrics_get_prompt_total{name="` + escaped + `"} 1`,
+		`mcp_victoriametrics_read_resource_total{uri="` + escaped + `"} 1`,
+		`mcp_victoriametrics_error_total{method="` + escaped + `",error="` + escaped + `"} 1`,
+		`mcp_victoriametrics_error_total{method="ping",error="request error: \"ping\" was removed in protocol version 2026-07-28"} 1`,
+	} {
+		if !strings.Contains(got, want+"\n") {
+			t.Errorf("missing metric %s in:\n%s", want, got)
 		}
 	}
 }
