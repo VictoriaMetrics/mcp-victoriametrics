@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -12,12 +13,23 @@ import (
 	"github.com/VictoriaMetrics/metrics"
 )
 
+// labelValueEscaper escapes a metric label value the way the Prometheus text format
+// and metrics.ValidateMetric expect: a backslash, a double quote and a line feed.
+var labelValueEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
+
+// escapeLabelValue makes a client-controlled string safe to use as a label value.
+// Without it a value with a double quote produces an invalid metric name,
+// and metrics.Set.GetOrCreateCounter panics.
+func escapeLabelValue(v string) string {
+	return labelValueEscaper.Replace(v)
+}
+
 func RegisterMetrics(hooks *server.Hooks, ms *metrics.Set) {
 	hooks.AddAfterInitialize(func(_ context.Context, _ any, message *mcp.InitializeRequest, _ *mcp.InitializeResult) {
 		ms.GetOrCreateCounter(fmt.Sprintf(
 			`mcp_victoriametrics_initialize_total{client_name="%s",client_version="%s"}`,
-			message.Params.ClientInfo.Name,
-			message.Params.ClientInfo.Version,
+			escapeLabelValue(message.Params.ClientInfo.Name),
+			escapeLabelValue(message.Params.ClientInfo.Version),
 		)).Inc()
 	})
 
@@ -40,7 +52,7 @@ func RegisterMetrics(hooks *server.Hooks, ms *metrics.Set) {
 		}
 		ms.GetOrCreateCounter(fmt.Sprintf(
 			`mcp_victoriametrics_call_tool_total{name="%s",is_error="%t"}`,
-			message.Params.Name,
+			escapeLabelValue(message.Params.Name),
 			isError,
 		)).Inc()
 	})
@@ -48,22 +60,22 @@ func RegisterMetrics(hooks *server.Hooks, ms *metrics.Set) {
 	hooks.AddAfterGetPrompt(func(_ context.Context, _ any, message *mcp.GetPromptRequest, _ *mcp.GetPromptResult) {
 		ms.GetOrCreateCounter(fmt.Sprintf(
 			`mcp_victoriametrics_get_prompt_total{name="%s"}`,
-			message.Params.Name,
+			escapeLabelValue(message.Params.Name),
 		)).Inc()
 	})
 
 	hooks.AddAfterReadResource(func(_ context.Context, _ any, message *mcp.ReadResourceRequest, _ *mcp.ReadResourceResult) {
 		ms.GetOrCreateCounter(fmt.Sprintf(
 			`mcp_victoriametrics_read_resource_total{uri="%s"}`,
-			message.Params.URI,
+			escapeLabelValue(message.Params.URI),
 		)).Inc()
 	})
 
 	hooks.AddOnError(func(_ context.Context, _ any, method mcp.MCPMethod, _ any, err error) {
 		ms.GetOrCreateCounter(fmt.Sprintf(
 			`mcp_victoriametrics_error_total{method="%s",error="%s"}`,
-			method,
-			err,
+			escapeLabelValue(string(method)),
+			escapeLabelValue(err.Error()),
 		)).Inc()
 	})
 }
