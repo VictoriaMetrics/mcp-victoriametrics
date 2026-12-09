@@ -52,6 +52,13 @@
           "isSecret": false
         },
         {
+          "name": "VM_INSTANCE_INSECURE_SKIP_VERIFY",
+          "description": "Disable TLS certificate verification for requests to VictoriaMetrics and the VictoriaMetrics Cloud API. Insecure: use only in development/testing environments, never in production. Cannot be used with VM_INSTANCE_CA_CERT or VM_INSTANCE_CA_CERT_FILE",
+          "isRequired": false,
+          "format": "boolean",
+          "isSecret": false
+        },
+        {
           "name": "VMC_API_KEY",
           "description": "Optional: API key from VictoriaMetrics Cloud Console (if you have deployment in VictoriaMetrics Cloud)",
           "isRequired": false,
