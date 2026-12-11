@@ -11,6 +11,8 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+
+	"github.com/VictoriaMetrics/metrics"
 )
 
 // captureLogs sets a JSON slog default logger with the given level for the duration of the test
@@ -142,5 +144,36 @@ func TestWithPayload(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("expected %v, got %v", want, got)
 		}
+	}
+}
+
+func TestMetricHooksEscapeLabelValues(t *testing.T) {
+	ms := metrics.NewSet()
+	hooks := &server.Hooks{}
+	RegisterMetrics(hooks, ms)
+
+	ctx := context.Background()
+	hostile := "a \"quoted\" value with \\backslash and\nnewline"
+
+	// Each of these panicked before label values were escaped (#267).
+	for _, h := range hooks.OnError {
+		h(ctx, nil, mcp.MCPMethod(hostile), nil, errors.New(hostile))
+	}
+	initReq := &mcp.InitializeRequest{}
+	initReq.Params.ClientInfo = mcp.Implementation{Name: hostile, Version: hostile}
+	for _, h := range hooks.OnAfterInitialize {
+		h(ctx, nil, initReq, &mcp.InitializeResult{})
+	}
+	callReq := &mcp.CallToolRequest{}
+	callReq.Params.Name = hostile
+	for _, h := range hooks.OnAfterCallTool {
+		h(ctx, nil, callReq, &mcp.CallToolResult{})
+	}
+
+	// The resulting metric names must also be well-formed.
+	var buf bytes.Buffer
+	ms.WritePrometheus(&buf)
+	if !strings.Contains(buf.String(), "mcp_victoriametrics_error_total") {
+		t.Fatalf("error counter missing from metrics output:\n%s", buf.String())
 	}
 }
