@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 
 	"github.com/VictoriaMetrics/VictoriaMetrics/lib/auth"
+	"github.com/VictoriaMetrics/VictoriaMetrics/lib/stringsutil"
 	vmcloud "github.com/VictoriaMetrics/victoriametrics-cloud-api-go/v1"
 
 	"github.com/VictoriaMetrics/mcp-victoriametrics/cmd/mcp-victoriametrics/config"
@@ -249,6 +251,7 @@ func getSelectURL(ctx context.Context, cfg *config.Config, tcr mcp.CallToolReque
 func GetTextBodyForRequest(req *http.Request, cfg *config.Config, f ...func(s string) (string, error)) *mcp.CallToolResult {
 	resp, err := cfg.HTTPClient().Do(req)
 	if err != nil {
+		slog.Warn("Request to VictoriaMetrics failed", "path", req.URL.Path, "error", err)
 		return mcp.NewToolResultError(fmt.Sprintf("failed to do request: %v", err))
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -260,9 +263,11 @@ func GetTextBodyForRequest(req *http.Request, cfg *config.Config, f ...func(s st
 	}
 	body, err := io.ReadAll(bodyReader)
 	if err != nil {
+		slog.Warn("Failed to read VictoriaMetrics response", "path", req.URL.Path, "error", err)
 		return mcp.NewToolResultError(fmt.Sprintf("failed to read response body: %v", err))
 	}
 	if resp.StatusCode != http.StatusOK {
+		logUnexpectedStatus(req, resp.StatusCode, body)
 		return mcp.NewToolResultError(fmt.Sprintf("unexpected response status code %v: %s", resp.StatusCode, string(body)))
 	}
 	if maxSize > 0 && int64(len(body)) > maxSize {
@@ -275,6 +280,18 @@ func GetTextBodyForRequest(req *http.Request, cfg *config.Config, f ...func(s st
 		}
 	}
 	return mcp.NewToolResultText(result)
+}
+
+func logUnexpectedStatus(req *http.Request, status int, body []byte) {
+	// Skip query errors, such as bad PromQL or exceeded limits.
+	if status == http.StatusUnprocessableEntity {
+		return
+	}
+	slog.Warn("Unexpected VictoriaMetrics response",
+		"path", req.URL.Path,
+		"status", status,
+		"body", stringsutil.LimitStringLen(string(body), 1024),
+	)
 }
 
 // withTenantParam adds the tenant parameter to the tool input schema.
