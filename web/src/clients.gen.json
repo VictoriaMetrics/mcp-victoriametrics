@@ -98,5 +98,15 @@
       "lang": "json",
       "code": "{\n  \"mcp\": {\n    \"victoriametrics\": {\n      \"type\": \"remote\",\n      \"url\": \"{{url}}/mcp\"\n    }\n  }\n}\n"
     }
+  },
+  {
+    "id": "nodecode",
+    "title": "Nodecode",
+    "description": "Open-source AI agent for the terminal with a built-in MCP client",
+    "docs": "https://nodecode.ai/docs/config",
+    "remote": {
+      "lang": "json",
+      "code": "{\n  \"mcp\": {\n    \"servers\": {\n      \"victoriametrics\": {\n        \"url\": \"{{url}}/mcp\"\n      }\n    }\n  }\n}\n"
+    }
   }
 ]
