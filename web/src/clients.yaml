@@ -319,3 +319,39 @@
           }
         }
       }
+
+- id: nodecode
+  title: Nodecode
+  description: Open-source AI agent for the terminal with a built-in MCP client
+  docs: https://nodecode.ai/docs/config
+  local:
+    - text: "Add the following to your Nodecode config file in `~/.nodecode/config.jsonc`:"
+      lang: json
+      code: |
+        {
+          "mcp": {
+            "servers": {
+              "victoriametrics": {
+                "command": "/path/to/mcp-victoriametrics",
+                "env": {
+                  "VM_INSTANCE_ENTRYPOINT": "<YOUR_VM_INSTANCE>",
+                  "VM_INSTANCE_TYPE": "<YOUR_VM_INSTANCE_TYPE>",
+                  "VM_INSTANCE_BEARER_TOKEN": "<YOUR_VM_BEARER_TOKEN>",
+                  "VM_INSTANCE_HEADERS": "<HEADER>=<HEADER_VALUE>,<HEADER>=<HEADER_VALUE>"
+                }
+              }
+            }
+          }
+        }
+  remote:
+    lang: json
+    code: |
+      {
+        "mcp": {
+          "servers": {
+            "victoriametrics": {
+              "url": "{{url}}/mcp"
+            }
+          }
+        }
+      }
