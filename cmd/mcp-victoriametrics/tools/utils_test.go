@@ -523,12 +523,7 @@ func TestTTLCache(t *testing.T) {
 		t.Fatalf("unexpected result for a fresh entry: %q, %v", v, ok)
 	}
 
-	// Expire the entry: it must not be returned, and the next set must remove it.
-	c.mu.Lock()
-	e := c.items["a"]
-	e.expiresAt = time.Now().Add(-time.Second)
-	c.items["a"] = e
-	c.mu.Unlock()
+	c.expire()
 
 	if _, ok := c.get("a"); ok {
 		t.Fatalf("expired entry must not be returned")
@@ -677,12 +672,8 @@ func TestGetTextBodyForRequestEvictsCloudToken(t *testing.T) {
 				cloudDeploymentInfoCache.set(k, cloudDeploymentInfo{accessEndpoint: srv.URL}, time.Minute)
 			}
 			defer func() {
-				cloudAccessTokenCache.mu.Lock()
-				clear(cloudAccessTokenCache.items)
-				cloudAccessTokenCache.mu.Unlock()
-				cloudDeploymentInfoCache.mu.Lock()
-				clear(cloudDeploymentInfoCache.items)
-				cloudDeploymentInfoCache.mu.Unlock()
+				cloudAccessTokenCache.reset()
+				cloudDeploymentInfoCache.reset()
 			}()
 
 			ctx := context.WithValue(context.Background(), cloudCacheKeyCtx{}, key)

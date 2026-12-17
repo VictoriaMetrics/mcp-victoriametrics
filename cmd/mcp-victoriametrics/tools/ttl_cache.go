@@ -100,3 +100,22 @@ func (c *ttlCache[V]) set(key string, value V, ttl time.Duration) {
 		expiresAt: now.Add(ttl),
 	}
 }
+
+// reset removes all the items. The cache is emptied in place, so it stays safe to use
+// by a fetch that is still in flight.
+func (c *ttlCache[V]) reset() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	clear(c.items)
+}
+
+// expire makes all the items expired, as if their TTL has passed.
+// The items stay in the cache until the next set removes them.
+func (c *ttlCache[V]) expire() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k, e := range c.items {
+		e.expiresAt = time.Time{}
+		c.items[k] = e
+	}
+}
