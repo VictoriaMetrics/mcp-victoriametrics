@@ -677,8 +677,12 @@ func TestGetTextBodyForRequestEvictsCloudToken(t *testing.T) {
 				cloudDeploymentInfoCache.set(k, cloudDeploymentInfo{accessEndpoint: srv.URL}, time.Minute)
 			}
 			defer func() {
-				cloudAccessTokenCache = ttlCache[string]{}
-				cloudDeploymentInfoCache = ttlCache[cloudDeploymentInfo]{}
+				cloudAccessTokenCache.mu.Lock()
+				clear(cloudAccessTokenCache.items)
+				cloudAccessTokenCache.mu.Unlock()
+				cloudDeploymentInfoCache.mu.Lock()
+				clear(cloudDeploymentInfoCache.items)
+				cloudDeploymentInfoCache.mu.Unlock()
 			}()
 
 			ctx := context.WithValue(context.Background(), cloudCacheKeyCtx{}, key)
