@@ -98,6 +98,7 @@ func TestInitConfig(t *testing.T) {
 	originalPassthroughHeaders := os.Getenv("MCP_PASSTHROUGH_HEADERS")
 	originalStateless := os.Getenv("MCP_STATELESS")
 	originalDisableLocalhostProtection := os.Getenv("MCP_DISABLE_LOCALHOST_PROTECTION")
+	originalCloudCacheTTL := os.Getenv("VMC_CACHE_TTL")
 
 	// Restore environment variables after test
 	defer func() {
@@ -596,5 +597,35 @@ func TestInitConfig(t *testing.T) {
 		}
 
 		os.Setenv("MCP_DISABLE_LOCALHOST_PROTECTION", "")
+	})
+
+	// Test case: cloud cache TTL
+	t.Run("Cloud cache TTL", func(t *testing.T) {
+		os.Setenv("VM_INSTANCE_ENTRYPOINT", "http://example.com")
+		os.Setenv("VM_INSTANCE_TYPE", "single")
+		defer os.Setenv("VMC_CACHE_TTL", originalCloudCacheTTL)
+
+		// Unset and zero mean the default
+		for value, expected := range map[string]time.Duration{
+			"":    time.Minute,
+			"0":   time.Minute,
+			"10s": 10 * time.Second,
+		} {
+			os.Setenv("VMC_CACHE_TTL", value)
+			cfg, err := InitConfig()
+			if err != nil {
+				t.Fatalf("Expected no error for VMC_CACHE_TTL=%q, got: %v", value, err)
+			}
+			if cfg.CloudCacheTTL() != expected {
+				t.Errorf("Expected cloud cache TTL %v for VMC_CACHE_TTL=%q, got: %v", expected, value, cfg.CloudCacheTTL())
+			}
+		}
+
+		for _, value := range []string{"-1s", "abc"} {
+			os.Setenv("VMC_CACHE_TTL", value)
+			if _, err := InitConfig(); err == nil {
+				t.Errorf("Expected error for VMC_CACHE_TTL=%q, got nil", value)
+			}
+		}
 	})
 }

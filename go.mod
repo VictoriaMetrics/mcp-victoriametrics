@@ -10,6 +10,7 @@ require (
 	github.com/blevesearch/bleve/v2 v2.6.4
 	github.com/mark3labs/mcp-go v1.8.0
 	github.com/tmc/langchaingo v0.1.16
+	golang.org/x/sync v0.25.0
 	gopkg.in/yaml.v2 v2.4.0
 )
 

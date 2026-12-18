@@ -17,6 +17,7 @@ import (
 const (
 	toolsDisabledByDefault = "export,flags,metric_relabel_debug,downsampling_filters_debug,retention_filters_debug,test_rules"
 	defaultMaxResponseSize = 16 * 1024 * 1024
+	defaultCloudCacheTTL   = time.Minute
 )
 
 type Config struct {
@@ -28,6 +29,7 @@ type Config struct {
 	disabledTools              map[string]bool
 	apiKey                     string
 	apiBaseURL                 string
+	cloudCacheTTL              time.Duration
 	heartbeatInterval          time.Duration
 	stateless                  bool
 	disableLocalhostProtection bool
@@ -174,6 +176,23 @@ func InitConfig() (*Config, error) {
 	if logLevel != "debug" && logLevel != "info" && logLevel != "warn" && logLevel != "error" {
 		return nil, fmt.Errorf("MCP_LOG_LEVEL must be 'debug', 'info', 'warn' or 'error'")
 	}
+
+	cloudCacheTTL := defaultCloudCacheTTL
+	cloudCacheTTLStr := os.Getenv("VMC_CACHE_TTL")
+	if cloudCacheTTLStr != "" {
+		ttl, err := time.ParseDuration(cloudCacheTTLStr)
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse VMC_CACHE_TTL: %w", err)
+		}
+		if ttl < 0 {
+			return nil, fmt.Errorf("VMC_CACHE_TTL must be non-negative")
+		}
+		// Zero means the default: the cache cannot be disabled.
+		if ttl > 0 {
+			cloudCacheTTL = ttl
+		}
+	}
+
 	result := &Config{
 		serverMode:                 strings.ToLower(os.Getenv("MCP_SERVER_MODE")),
 		listenAddr:                 os.Getenv("MCP_LISTEN_ADDR"),
@@ -183,6 +202,7 @@ func InitConfig() (*Config, error) {
 		disabledTools:              disabledToolsMap,
 		apiKey:                     os.Getenv("VMC_API_KEY"),
 		apiBaseURL:                 os.Getenv("VMC_API_BASE_URL"),
+		cloudCacheTTL:              cloudCacheTTL,
 		heartbeatInterval:          heartbeatInterval,
 		stateless:                  stateless,
 		disableLocalhostProtection: disableLocalhostProtection,
@@ -421,4 +441,10 @@ func (c *Config) AuthToken() string {
 // Empty means the default instructions are used.
 func (c *Config) InstructionsOverride() string {
 	return c.instructionsOverride
+}
+
+// CloudCacheTTL returns how long deployment access tokens and deployment details
+// from the VictoriaMetrics Cloud API are cached. It is always positive.
+func (c *Config) CloudCacheTTL() time.Duration {
+	return c.cloudCacheTTL
 }

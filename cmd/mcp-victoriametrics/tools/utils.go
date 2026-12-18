@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"sync"
+	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
 
@@ -19,6 +19,7 @@ import (
 )
 
 func CreateSelectRequest(ctx context.Context, cfg *config.Config, tcr mcp.CallToolRequest, path ...string) (*http.Request, error) {
+	ctx = withCloudCacheKey(ctx, cfg, tcr)
 	selectURL, err := getSelectURL(ctx, cfg, tcr, path...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get select URL: %v", err)
@@ -50,6 +51,7 @@ func CreateSelectRequest(ctx context.Context, cfg *config.Config, tcr mcp.CallTo
 }
 
 func CreateAdminRequest(ctx context.Context, cfg *config.Config, tcr mcp.CallToolRequest, path ...string) (*http.Request, error) {
+	ctx = withCloudCacheKey(ctx, cfg, tcr)
 	selectURL, err := getRootURL(ctx, cfg, tcr, path...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get select URL: %v", err)
@@ -85,47 +87,76 @@ type cloudDeploymentInfo struct {
 	deploymentType vmcloud.DeploymentType
 }
 
+// The caches of the cloud API answers. Their TTL is the maximum time a revoked or expired API key,
+// or a rotated access token, keeps working.
 var (
-	cloudAccessTokenCacheMutex    = &sync.RWMutex{}
-	cloudAccessTokenCache         = make(map[string]string)
-	cloudDeploymentInfoCacheMutex = &sync.RWMutex{}
-	cloudDeploymentInfoCache      = make(map[string]cloudDeploymentInfo)
+	cloudAccessTokenCache    ttlCache[string]
+	cloudDeploymentInfoCache ttlCache[cloudDeploymentInfo]
 )
 
-func getCloudDeploymentInfo(ctx context.Context, cfg *config.Config, deploymentID string, tcr mcp.CallToolRequest) (cloudDeploymentInfo, error) {
+// cloudCacheKey returns the key of the cloud caches for the given caller and deployment.
+func cloudCacheKey(cfg *config.Config, deploymentID string, tcr mcp.CallToolRequest) string {
 	apiKey := ""
 	if cfg.IsCloudSharedInstance() {
-		ctx = withCloudAccessKey(ctx, tcr)
 		apiKey = tcr.Header.Get(vmcloud.AccessTokenHeader)
 	}
-	cacheKey := fmt.Sprintf("%s/%s", apiKey, deploymentID)
+	return fmt.Sprintf("%s/%s", apiKey, deploymentID)
+}
 
-	cloudDeploymentInfoCacheMutex.RLock()
-	info, ok := cloudDeploymentInfoCache[cacheKey]
-	cloudDeploymentInfoCacheMutex.RUnlock()
-	if ok && info.accessEndpoint != "" && info.deploymentType != "" {
-		return info, nil
+type cloudCacheKeyCtx struct{}
+
+// withCloudCacheKey remembers the cloud cache key of the tool call in the context,
+// so the cached access token can be evicted if the deployment rejects it.
+func withCloudCacheKey(ctx context.Context, cfg *config.Config, tcr mcp.CallToolRequest) context.Context {
+	if !cfg.IsCloud() {
+		return ctx
 	}
-
-	dd, err := cfg.VMC().GetDeploymentDetails(ctx, deploymentID)
-	if err != nil {
-		return cloudDeploymentInfo{}, fmt.Errorf("failed to get deployment details: %v", err)
+	deploymentID, _ := GetToolReqParam[string](tcr, "deployment_id", false)
+	if deploymentID == "" {
+		return ctx
 	}
+	return context.WithValue(ctx, cloudCacheKeyCtx{}, cloudCacheKey(cfg, deploymentID, tcr))
+}
 
-	if dd.Type != vmcloud.DeploymentTypeSingleNode && dd.Type != vmcloud.DeploymentTypeCluster {
-		return cloudDeploymentInfo{}, fmt.Errorf("unsupported deployment type %s for deployment %s", dd.Type, deploymentID)
+// evictRejectedCloudToken removes the cached access token of the tool call, so the next call
+// gets a fresh one from the cloud API. The token is removed only if it is the one sent in req:
+// a token cached by a concurrent call in the meantime, or a request authorized by custom
+// or passthrough headers, leaves the cache untouched. Deployment details are kept,
+// since a rejected token says nothing about them.
+func evictRejectedCloudToken(req *http.Request) {
+	key, ok := req.Context().Value(cloudCacheKeyCtx{}).(string)
+	if !ok {
+		return
 	}
-
-	info = cloudDeploymentInfo{
-		accessEndpoint: dd.AccessEndpoint,
-		deploymentType: dd.Type,
+	rejected, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		return
 	}
+	cloudAccessTokenCache.deleteIf(key, func(cached string) bool {
+		return cached == rejected
+	})
+}
 
-	cloudDeploymentInfoCacheMutex.Lock()
-	cloudDeploymentInfoCache[cacheKey] = info
-	cloudDeploymentInfoCacheMutex.Unlock()
-
-	return info, nil
+func getCloudDeploymentInfo(ctx context.Context, cfg *config.Config, deploymentID string, tcr mcp.CallToolRequest) (cloudDeploymentInfo, error) {
+	if cfg.IsCloudSharedInstance() {
+		ctx = withCloudAccessKey(ctx, tcr)
+	}
+	return cloudDeploymentInfoCache.load(ctx, cloudCacheKey(cfg, deploymentID, tcr), cfg.CloudCacheTTL(), func(ctx context.Context) (cloudDeploymentInfo, error) {
+		dd, err := cfg.VMC().GetDeploymentDetails(ctx, deploymentID)
+		if err != nil {
+			return cloudDeploymentInfo{}, fmt.Errorf("failed to get deployment details: %v", err)
+		}
+		if dd.Type != vmcloud.DeploymentTypeSingleNode && dd.Type != vmcloud.DeploymentTypeCluster {
+			return cloudDeploymentInfo{}, fmt.Errorf("unsupported deployment type %s for deployment %s", dd.Type, deploymentID)
+		}
+		if dd.AccessEndpoint == "" {
+			return cloudDeploymentInfo{}, fmt.Errorf("deployment %s has no access endpoint", deploymentID)
+		}
+		return cloudDeploymentInfo{
+			accessEndpoint: dd.AccessEndpoint,
+			deploymentType: dd.Type,
+		}, nil
+	})
 }
 
 func getBearerToken(ctx context.Context, cfg *config.Config, tcr mcp.CallToolRequest) (string, error) {
@@ -140,45 +171,32 @@ func getBearerToken(ctx context.Context, cfg *config.Config, tcr mcp.CallToolReq
 	if deploymentID == "" {
 		return "", fmt.Errorf("deployment_id parameter is required for cloud mode")
 	}
-	apiKey := ""
 	if cfg.IsCloudSharedInstance() {
 		ctx = withCloudAccessKey(ctx, tcr)
-		apiKey = tcr.Header.Get(vmcloud.AccessTokenHeader)
 	}
-	cacheKey := fmt.Sprintf("%s/%s", apiKey, deploymentID)
-	cloudAccessTokenCacheMutex.RLock()
-	result, ok := cloudAccessTokenCache[cacheKey]
-	if ok {
-		cloudAccessTokenCacheMutex.RUnlock()
-		return result, nil
-	}
-	cloudAccessTokenCacheMutex.RUnlock()
-
-	at, err := cfg.VMC().ListDeploymentAccessTokens(ctx, deploymentID)
-	if err != nil {
-		return "", fmt.Errorf("failed to list deployment access tokens: %v", err)
-	}
-	if len(at) == 0 {
-		return "", fmt.Errorf("no access tokens found for deployment %s", deploymentID)
-	}
-	for _, t := range at {
-		if t.Type == vmcloud.AccessModeWrite {
-			continue // Skip write only tokens
-		}
-		if t.TenantID != "" {
-			continue // Skip tokens with specific tenant ID
-		}
-		token, err := cfg.VMC().RevealDeploymentAccessToken(ctx, deploymentID, t.ID)
+	return cloudAccessTokenCache.load(ctx, cloudCacheKey(cfg, deploymentID, tcr), cfg.CloudCacheTTL(), func(ctx context.Context) (string, error) {
+		at, err := cfg.VMC().ListDeploymentAccessTokens(ctx, deploymentID)
 		if err != nil {
-			return "", fmt.Errorf("failed to reveal access token for deployment %s: %v", deploymentID, err)
+			return "", fmt.Errorf("failed to list deployment access tokens: %v", err)
 		}
-		cloudAccessTokenCacheMutex.Lock()
-		cloudAccessTokenCache[cacheKey] = token.Secret
-		cloudAccessTokenCacheMutex.Unlock()
-		result = token.Secret
-		return result, nil
-	}
-	return result, fmt.Errorf("no read access tokens found for deployment %s", deploymentID)
+		if len(at) == 0 {
+			return "", fmt.Errorf("no access tokens found for deployment %s", deploymentID)
+		}
+		for _, t := range at {
+			if t.Type == vmcloud.AccessModeWrite {
+				continue // Skip write only tokens
+			}
+			if t.TenantID != "" {
+				continue // Skip tokens with specific tenant ID
+			}
+			token, err := cfg.VMC().RevealDeploymentAccessToken(ctx, deploymentID, t.ID)
+			if err != nil {
+				return "", fmt.Errorf("failed to reveal access token for deployment %s: %v", deploymentID, err)
+			}
+			return token.Secret, nil
+		}
+		return "", fmt.Errorf("no read access tokens found for deployment %s", deploymentID)
+	})
 }
 
 func getRootURL(ctx context.Context, cfg *config.Config, tcr mcp.CallToolRequest, path ...string) (string, error) {
@@ -261,6 +279,12 @@ func GetTextBodyForRequest(req *http.Request, cfg *config.Config, f ...func(s st
 	body, err := io.ReadAll(bodyReader)
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("failed to read response body: %v", err))
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		// The cached access token may be rotated or revoked.
+		// 403 doesn't evict it: the token is valid, but isn't allowed to do the request,
+		// so getting the same token again from the cloud API wouldn't help.
+		evictRejectedCloudToken(req)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return mcp.NewToolResultError(fmt.Sprintf("unexpected response status code %v: %s", resp.StatusCode, string(body)))
