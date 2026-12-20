@@ -390,7 +390,7 @@ github.com/santhosh-tekuri/jsonschema/v6/kind
 ## explicit; go 1.21.0
 github.com/spf13/cast
 github.com/spf13/cast/internal
-# github.com/tmc/langchaingo v0.1.16
+# github.com/tmc/langchaingo v0.1.18
 ## explicit; go 1.26.0
 github.com/tmc/langchaingo/llms
 github.com/tmc/langchaingo/schema
