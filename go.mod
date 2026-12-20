@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/VictoriaMetrics/VictoriaMetrics v1.158.0
-	github.com/VictoriaMetrics/metrics v1.45.0
+	github.com/VictoriaMetrics/metrics v1.45.1
 	github.com/VictoriaMetrics/metricsql v0.87.6
 	github.com/VictoriaMetrics/victoriametrics-cloud-api-go v0.5.0
 	github.com/blevesearch/bleve/v2 v2.6.4
