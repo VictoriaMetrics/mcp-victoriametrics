@@ -562,6 +562,44 @@ To connect to a server running in [Streamable HTTP](#modes) mode at `http://loca
 
 See [OpenCode MCP docs](https://opencode.ai/docs/mcp-servers/) for more info.
 
+### Nodecode
+
+Add the following to your Nodecode config file in `~/.nodecode/config.jsonc`:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "victoriametrics": {
+        "command": "/path/to/mcp-victoriametrics",
+        "env": {
+          "VM_INSTANCE_ENTRYPOINT": "<YOUR_VM_INSTANCE>",
+          "VM_INSTANCE_TYPE": "<YOUR_VM_INSTANCE_TYPE>",
+          "VM_INSTANCE_BEARER_TOKEN": "<YOUR_VM_BEARER_TOKEN>",
+          "VM_INSTANCE_HEADERS": "<HEADER>=<HEADER_VALUE>,<HEADER>=<HEADER_VALUE>"
+        }
+      }
+    }
+  }
+}
+```
+
+To connect to a server running in [Streamable HTTP](#modes) mode at `http://localhost:8080`:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "victoriametrics": {
+        "url": "http://localhost:8080/mcp"
+      }
+    }
+  }
+}
+```
+
+See [Nodecode MCP docs](https://nodecode.ai/docs/config) for more info.
+
 <!-- clients:end -->
 
 ### Using Docker instead of binary
