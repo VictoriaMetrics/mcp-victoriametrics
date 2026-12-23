@@ -87,7 +87,8 @@ func toolMetricStatsHandler(ctx context.Context, cfg *config.Config, tcr mcp.Cal
 	if limit != 0 {
 		q.Add("limit", fmt.Sprintf("%.f", limit))
 	}
-	if le != 0 {
+	// le=0 is valid: it selects the metric names that were never queried.
+	if _, ok := tcr.GetArguments()["le"]; ok {
 		q.Add("le", fmt.Sprintf("%.f", le))
 	}
 	req.URL.RawQuery = q.Encode()

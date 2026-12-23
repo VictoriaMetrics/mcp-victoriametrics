@@ -86,7 +86,7 @@ func toolTopQueriesHandler(ctx context.Context, cfg *config.Config, tcr mcp.Call
 	query := req.URL.Query()
 	query.Set("topN", fmt.Sprintf("%d", int(topN)))
 	if maxLifetime != "" {
-		query.Set("focusLabel", maxLifetime)
+		query.Set("maxLifetime", maxLifetime)
 	}
 	req.URL.RawQuery = query.Encode()
 
